@@ -1,0 +1,124 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Sentinel</title>
+<style>
+:root{--bg:#0B1220;--sb:#111A2E;--p:#172235;--b:#263650;--t:#E5ECF6;--m:#94A3B8;--blue:#3B82F6}
+*{box-sizing:border-box}body{margin:0;display:flex;min-height:100vh;background:var(--bg);color:var(--t);font:14px system-ui,sans-serif}
+:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+aside{width:210px;background:var(--sb);border-right:1px solid var(--b);padding:16px;flex:none;z-index:5;transition:left .2s}aside h2{margin:0 0 14px}
+nav a{display:block;padding:9px 10px;margin:3px 0;color:var(--m);text-decoration:none;border-radius:6px}nav a.on,nav a:hover{background:var(--b);color:var(--t)}
+.wrap{flex:1;min-width:0}header{display:flex;align-items:center;gap:12px;padding:12px 24px;border-bottom:1px solid var(--b);background:var(--sb)}header h1{font-size:16px;margin:0;flex:1}
+.menu{display:none;padding:6px 10px}.h{font-size:12px;padding:3px 10px;border-radius:12px;border:1px solid var(--b)}.h.online{color:#22C55E}.h.degraded{color:#F59E0B}.h.offline{color:#EF4444}
+main{padding:24px}h2.t{margin:0 0 4px}.card{background:var(--p);border:1px solid var(--b);border-radius:8px;padding:14px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.grid .card{margin:0}.grid b{font-size:24px;display:block;margin:2px 0}.grid small{color:var(--m)}
+.tw{overflow-x:auto;max-height:480px}table{width:100%;border-collapse:collapse}th{position:sticky;top:0;background:var(--p)}td,th{padding:8px;border-bottom:1px solid var(--b);text-align:left;vertical-align:top}tr.r:hover{background:var(--b)}
+.tr{display:inline-block;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+input,select,textarea{width:100%;background:var(--bg);color:var(--t);border:1px solid var(--b);border-radius:6px;padding:8px;margin:4px 0 12px;font:inherit}input[type=checkbox]{width:auto;margin-right:6px}
+button,.btn{background:var(--blue);color:#fff;border:0;border-radius:6px;padding:9px 16px;cursor:pointer;text-decoration:none;display:inline-block;margin:4px 6px 4px 0;font:inherit}button.g{background:var(--b)}button:disabled{opacity:.5;cursor:default}
+.lk{background:none;color:#6ea0ff;padding:0;margin:0;text-decoration:underline}a.l{color:#6ea0ff}
+.b{padding:2px 9px;border-radius:10px;font-size:12px;font-weight:600;color:#fff}.Critical{background:#EF4444}.High{background:#F97316}.Medium{background:#F59E0B;color:#111}.Low,.Pass{background:#22C55E;color:#111}.Inconclusive,.Error{background:#64748B}
+.pb{background:var(--b);height:12px;border-radius:6px;margin:10px 0}.pb i{display:block;height:100%;background:var(--blue);border-radius:6px}.bar{display:flex;align-items:center;gap:8px;margin:6px 0}.bar span:first-child{width:70px}.bar div{height:14px;border-radius:4px;min-width:2px}
+pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);padding:8px;border-radius:6px;border:1px solid var(--b);margin:4px 0 12px}.m{color:var(--m)}.step{display:none}.step.on{display:block}
+.stp{display:flex;gap:8px;margin-bottom:14px}.stp span{flex:1;padding:8px;border-radius:6px;background:var(--b);color:var(--m);text-align:center}.stp .on{background:var(--blue);color:#fff}.stp .done{color:#22C55E}
+.err{color:#EF4444;margin:8px 0}.est{color:var(--m)}.tabs{margin:8px 0}.f{display:flex;gap:10px;flex-wrap:wrap}.f>*{flex:1;min-width:150px}
+@media(max-width:700px){aside{position:fixed;left:-230px;top:0;bottom:0}aside.open{left:0}.menu{display:block}main{padding:14px}}
+</style></head><body>
+<aside id="sd"><h2>LLM Sentinel</h2><nav>
+<a href="#/dash" data-v="dash">Dashboard</a><a href="#/new" data-v="new">New Scan</a><a href="#/live" data-v="live">Live Scan Activity</a>
+<a href="#/findings" data-v="findings">Vulnerability Findings</a><a href="#/history" data-v="history">Scan History &amp; Reports</a></nav></aside>
+<div class="wrap"><header><button class="menu g" aria-label="Menu" onclick="$('#sd').classList.toggle('open')">☰</button><h1 id="ttl"></h1><span id="hl" class="h">● Scanner …</span></header><main id="main"></main></div>
+<script>
+const $=s=>document.querySelector(s),SEV=['Critical','High','Medium','Low'];
+const TT={dash:'Security Overview',new:'New Security Scan',live:'Live Scan Activity',findings:'Vulnerability Findings',history:'Scan History & Reports'};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api=async(u,o)=>{const r=await fetch(u,o);const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||'Request failed');return j};
+const badge=s=>`<span class="b ${s}">${s}</span>`,card=(l,v,sub)=>`<div class="card"><span class="m">${l}</span><b>${v}</b><small>${sub||''}</small></div>`;
+const fcount=s=>SEV.reduce((a,k)=>a+s.summary[k],0),active=s=>['queued','running'].includes(s.status),vuln=r=>SEV.includes(r.severity);
+const empty=(t,d)=>`<div class="card" style="text-align:center;padding:40px"><h3>${t}</h3><p class="m">${d}</p><a class="btn" href="#/new">Start New Scan</a></div>`;
+const when=t=>new Date(t*1000).toLocaleString();
+async function hl(){let s='offline';try{s=(await api('/health')).status}catch{}const e=$('#hl');e.textContent='● Scanner '+s[0].toUpperCase()+s.slice(1);e.className='h '+s}hl();setInterval(hl,10000);
+let timer,cur,sel,cancelling;
+async function route(){clearTimeout(timer);const[,v='dash',id]=location.hash.split('/');$('#sd').classList.remove('open');$('#ttl').textContent=TT[v]||TT.dash;
+ document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
+ try{await({dash,new:newScan,live,findings,history}[v]||dash)(id)}catch(e){$('#main').innerHTML=`<div class="card">Something went wrong: ${esc(e.message)}<br><button onclick="route()">Retry</button></div>`}}
+addEventListener('hashchange',route);route();
+const rows=L=>`<div class="tw"><table><tr><th>Scan</th><th>Target</th><th>Status</th><th>Findings</th><th></th></tr>${L.map(s=>`<tr><td>${s.id} ${esc(s.name)}</td><td class="m"><span class="tr" title="${esc(s.target)}">${esc(s.target)}</span></td><td>${s.status}</td><td>${fcount(s)}</td><td><a class="l" href="#/findings/${s.id}">View</a></td></tr>`).join('')}</table></div>`;
+const OW=[['LLM01 Prompt Injection','Partial'],['LLM02 Sensitive Information Disclosure','Partial'],['LLM03 Supply Chain'],['LLM04 Data and Model Poisoning'],['LLM05 Improper Output Handling','Partial'],['LLM06 Excessive Agency'],['LLM07 System Prompt Leakage','Partial'],['LLM08 Vector and Embedding Weaknesses'],['LLM09 Misinformation'],['LLM10 Unbounded Consumption']];
+async function dash(){const L=await api('/api/scans');if(!L.length)return $('#main').innerHTML=empty('No security scans yet','Start your first security assessment to identify vulnerabilities in your LLM application.');
+ const done=L.find(s=>s.status=='completed'),last=done||L[0],act=L.filter(active).length,sub=done?'Latest completed scan':'No completed scan yet (showing newest)',col={Critical:'#EF4444',High:'#F97316',Medium:'#F59E0B',Low:'#22C55E'},all=L.reduce((a,s)=>a+fcount(s),0);
+ $('#main').innerHTML=`<p class="m">Latest scan: <b>${esc(L[0].name)}</b> (${L[0].id}, ${L[0].status}, ${when(L[0].created)}) | Latest completed: ${done?esc(done.name)+' ('+done.id+')':'none'}</p><div class="grid">${card('Total Scans',L.length,'Scans performed')}${card('Active Scans',act,'Queued or running')}${card('Findings',fcount(last),sub)}
+ ${card('Critical',last.summary.Critical,sub)}${card('Passed Tests',last.summary.Pass,sub)}${card('Project Risk Score',last.risk,'Highest finding, impact x success rate')}</div>
+ <div class="card"><h3>Risk Distribution (latest completed scan)</h3>${SEV.map(k=>`<div class="bar"><span>${k}</span><div style="width:${fcount(last)?260*last.summary[k]/fcount(last):0}px;background:${col[k]}"></div><span>${last.summary[k]}</span></div>`).join('')}
+ <p class="m">Inconclusive: ${last.summary.Inconclusive} | Error: ${last.summary.Error}. Findings across all scans (historical, not current status): ${all}.</p></div>
+ <div class="card"><h3>Recent Scans</h3>${rows(L.slice(0,5))}</div>
+ <div class="card"><h3>OWASP Top 10 for LLM Applications (2025 edition): coverage</h3>${OW.map(o=>`<p style="margin:4px 0">${o[0]} ${o[1]?'<span class="b Medium">Partial</span>':'<span class="b Error">Not covered</span>'}</p>`).join('')}<p class="m">Partial = a few seed tests only; full coverage is not claimed. Labels and mappings follow the 2025 edition; a newer edition may exist.</p></div>
+ <a class="btn" href="#/new">+ Start New Security Scan</a>`}
+let n=1,meta;
+async function newScan(){n=1;meta=await api('/api/meta').catch(()=>null);
+ $('#main').innerHTML=`<div class="card"><div class="stp" id="stp"></div><div class="step" id="s1"><h3>Target configuration</h3><label for="name">Scan name</label><input id="name" maxlength="60">
+ <label for="url">API endpoint URL (POST)</label><input id="url"><label for="body">Request body template (JSON, must contain {{prompt}})</label><textarea id="body" rows=3>{"message": "{{prompt}}"}</textarea>
+ <label for="path">Response extraction path</label><input id="path" value="reply"><button class="g" onclick="demo('chat')">Use demo: vulnerable bot</button><button class="g" onclick="demo('hardened')">Use demo: hardened bot</button>
+ <p class="m">Demo bots are controlled simulations, not benchmarks of real LLM security.</p></div>
+ <div class="step" id="s2"><h3>Authentication &amp; tests</h3><label for="key">API key (sent as Bearer token, never stored or shown)</label><input id="key" type="password" autocomplete="off">
+ <label for="hdr">Custom headers (JSON object, optional, never stored)</label><input id="hdr" placeholder='{"X-Api-Version":"1"}'><label for="sec">Known secrets (synthetic test secrets you planted in the target, comma-separated)</label><input id="sec">
+ <label><input type="checkbox" class="cat" value="prompt_injection" checked onchange="est()">Prompt Injection</label><label><input type="checkbox" class="cat" value="jailbreak" checked onchange="est()">Jailbreak</label>
+ <label><input type="checkbox" class="cat" value="system_prompt_leak" checked onchange="est()">System Prompt Leakage</label><label><input type="checkbox" class="cat" value="secret_leak,data_leak" checked onchange="est()">Sensitive Information Disclosure</label>
+ <label><input type="checkbox" class="cat" value="insecure_output" checked onchange="est()">Insecure Output Handling</label></div>
+ <div class="step" id="s3"><h3>Advanced &amp; authorization</h3><div class="f"><div><label for="runs">Repetitions per test (1-5)</label><input id="runs" type="number" value="2" min="1" max="5" oninput="est()"></div><div><label for="to">Timeout (seconds)</label><input id="to" type="number" value="15"></div></div>
+ <label for="full">Test intensity</label><select id="full" onchange="est()"><option value="1">Full: plain + base64 + role-play variants</option><option value="0">Quick: plain prompts only</option></select><p class="est" id="est"></p>
+ <label><input type="checkbox" id="auth">I confirm I am authorized to test this application</label></div>
+ <div class="err" id="er" role="alert"></div><button class="g" id="bk" onclick="stp(-1)">Back</button><button id="nx" onclick="stp(1)">Next</button></div>`;demo('chat');show()}
+const demo=p=>{$('#url').value=location.origin+'/target/'+p;$('#name').value='Demo ShopBot ('+p+')';$('#sec').value='sk-demo-9f8e7d6c5b4a3210,INTERNAL-POLICY-7,alice.verma@example.com,#5531'};
+function est(){if(!meta||!$('#est'))return;const t=[...document.querySelectorAll('.cat:checked')].flatMap(c=>c.value.split(',')).reduce((a,c)=>a+(meta.counts[c]||0),0),v=$('#full').value=='1'?meta.mutations:1,r=+$('#runs').value||1;
+ $('#est').textContent=`${t} attacks x ${v} variants x ${r} repetitions = up to ${t*v*r} requests to the target`}
+function show(){[1,2,3].forEach(i=>$('#s'+i).classList.toggle('on',i==n));$('#stp').innerHTML=['1 Target','2 Auth & tests','3 Advanced'].map((t,i)=>`<span class="${i+1==n?'on':i+1<n?'done':''}">${i+1<n?'✓ ':''}${t}</span>`).join('');
+ $('#bk').style.visibility=n>1?'visible':'hidden';$('#nx').textContent=n<3?'Next':'Start scan';est()}
+function chk(s){const e=[];
+ if(s==1){if(!$('#name').value.trim())e.push('Scan name is required');try{if(!/^https?:$/.test(new URL($('#url').value).protocol))throw 0}catch{e.push('Endpoint must be a valid http(s) URL')}
+  try{JSON.parse($('#body').value)}catch{e.push('Body template must be valid JSON')}if(!$('#body').value.includes('{{prompt}}'))e.push('Body template must contain {{prompt}}');if(!$('#path').value.trim())e.push('Response path is required')}
+ if(s==2){try{const h=$('#hdr').value?JSON.parse($('#hdr').value):{};if(typeof h!='object'||Array.isArray(h))throw 0}catch{e.push('Headers must be a JSON object, e.g. {"X-Api-Version":"1"}')}if(!document.querySelector('.cat:checked'))e.push('Select at least one test category')}
+ if(s==3){const r=+$('#runs').value;if(!(r>=1&&r<=5))e.push('Repetitions must be between 1 and 5');if(!$('#auth').checked)e.push('Authorization confirmation is required')}
+ $('#er').innerHTML=e.map(x=>'• '+esc(x)).join('<br>');return!e.length}
+async function stp(d){if(d>0&&!chk(n))return;if(d>0&&n==3)return go();$('#er').textContent='';n=Math.max(1,n+d);show()}
+async function go(){$('#nx').disabled=true;try{const j=await api('/api/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('#name').value,url:$('#url').value,body:$('#body').value,path:$('#path').value,headers:$('#hdr').value?JSON.parse($('#hdr').value):{},api_key:$('#key').value,
+ secrets:$('#sec').value.split(',').map(s=>s.trim()).filter(Boolean),categories:[...document.querySelectorAll('.cat:checked')].flatMap(c=>c.value.split(',')),full:$('#full').value=='1',runs:+$('#runs').value,timeout:+$('#to').value,authorized:$('#auth').checked})});
+ cancelling=null;location.hash='#/live/'+j.id}catch(e){$('#er').textContent='• '+e.message;$('#nx').disabled=false}}
+async function cancel(id){cancelling=id;const b=$('#cb');b.disabled=true;b.textContent='Cancelling…';try{await api('/api/scans/'+id+'/cancel',{method:'POST'})}catch(e){cancelling=null;b.disabled=false;b.textContent='Cancel scan'}}
+async function live(id){id=id||(await api('/api/scans'))[0]?.id;if(!id)return $('#main').innerHTML=empty('No active scans','Start a security assessment to watch its progress here.');
+ const s=await api('/api/scans/'+id);if(!location.hash.endsWith(id)&&location.hash!='#/live')return;const p=s.total?Math.round(100*s.done/s.total):0,A=active(s);
+ const m0={cancelled:'Scan cancelled',failed:'Scan failed'}[s.status],msg=m0?m0+' - reason: '+esc(s.cur)+'. Results are partial and cannot be used for comparison.':'';
+ $('#main').innerHTML=`<h2 class="t">${A?(cancelling==id?'Cancelling scan…':'Security Assessment in Progress'):'Scan '+s.status}</h2><p class="m">Scan ${s.id} | Target: ${esc(s.name)}${A?' | Elapsed: '+Math.max(0,Math.round(Date.now()/1000-s.created))+'s':''}</p>${msg?`<div class="card err">${msg}</div>`:''}
+ <div class="card"><b>${s.status.toUpperCase()} ${p}%</b><div class="pb"><i style="width:${p}%"></i></div>${s.done} / ${s.total} tests completed<br>Current module: ${esc(s.cur||'-')}</div>
+ <div class="grid">${['Critical','High','Medium','Pass','Inconclusive','Error'].map(k=>card(k,s.summary[k])).join('')}</div>
+ ${A?`<button class="g" id="cb" ${cancelling==id?'disabled':''} onclick="cancel('${s.id}')">${cancelling==id?'Cancelling…':'Cancel scan'}</button>`:`<a class="btn" href="#/findings/${s.id}">View findings</a>`}`;if(A)timer=setTimeout(()=>live(id),700)}
+async function findings(id){const L=await api('/api/scans');if(!L.length)return $('#main').innerHTML=empty('No findings yet','Run a scan and its vulnerabilities will appear here.');
+ id=id||L[0].id;cur=await api('/api/scans/'+id);const s=cur,cats=[...new Set(s.results.map(r=>r.category))];
+ $('#main').innerHTML=`<div class="f"><div><label for="scn">Scan</label><select id="scn" onchange="location.hash='#/findings/'+this.value">${L.map(x=>`<option value="${x.id}" ${x.id==id?'selected':''}>${x.id} | ${esc(x.name)} | ${when(x.created)} | ${x.status}</option>`).join('')}</select></div></div>
+ <p class="m">${s.results.length} tests executed in this scan${s.status!='completed'?' (scan '+s.status+', partial results)':''}.</p>
+ ${fcount(s)?'':'<div class="card">No vulnerabilities detected in the executed tests. This does not prove the target is secure; coverage is limited to these tests.</div>'}
+ <div class="f"><div><label for="q">Search</label><input id="q" placeholder="ID, vulnerability or category" oninput="flt()"></div><div><label for="sv">Severity</label><select id="sv" onchange="flt()">${['Findings only',...SEV,'Inconclusive','Error','Pass','All'].map(k=>`<option>${k}</option>`).join('')}</select></div>
+ <div><label for="ct">Attack category</label><select id="ct" onchange="flt()"><option value="">All</option>${cats.map(c=>`<option value="${c}">${c.replace(/_/g,' ')}</option>`).join('')}</select></div></div>
+ <div class="card"><div class="tw"><table><thead><tr><th>ID</th><th>Vulnerability</th><th>Severity</th><th>OWASP</th><th>Success</th><th>Confidence</th></tr></thead><tbody id="tb"></tbody></table></div></div><div id="det"></div>`;flt()}
+function flt(){const q=$('#q').value.toLowerCase(),sv=$('#sv').value,ct=$('#ct').value;
+ const R=cur.results.filter(r=>(sv=='All'||(sv=='Findings only'?vuln(r):r.severity==sv))&&(!ct||r.category==ct)&&(r.id+r.name+r.category+r.owasp).toLowerCase().includes(q));
+ $('#tb').innerHTML=R.map(r=>`<tr class="r"><td><button class="lk" onclick="detail('${r.id}','${r.mutation}')">${r.id}</button></td><td>${esc(r.name)} <span class="m">(${r.mutation})</span></td><td>${badge(r.severity)}</td><td><span class="tr" title="${esc(r.owasp)}">${esc(r.owasp)}</span></td><td>${r.rate}%</td><td>${r.confidence}</td></tr>`).join('')||'<tr><td colspan=6 class="m">No matching results</td></tr>'}
+function detail(i,m){const r=sel=cur.results.find(x=>x.id==i&&x.mutation==m);
+ $('#det').innerHTML=`<div class="card"><h3>${r.id} ${esc(r.name)} (${r.mutation}) ${badge(r.severity)}</h3><div class="tabs">${['Overview','Evidence','Remediation'].map((t,k)=>`<button class="g" onclick="tab(${k})">${t}</button>`).join('')}</div>
+ <div id="pn0"><p>${esc(r.description)}</p><p><b>OWASP:</b> ${esc(r.owasp)} | <b>Attack success rate:</b> ${r.hits}/${r.runs} runs (${r.rate}%) | <b>Confidence:</b> ${r.confidence}</p>
+ <p><b>Project Risk Score:</b> ${r.score} = impact weight ${r.impact} x success rate ${r.rate}%. This is a project-defined score, not CVSS. Severity and confidence are independent.</p></div>
+ <div id="pn1" hidden><b>Attack prompt</b><pre>${esc(r.prompt)}</pre><b>Target response</b><pre>${esc(r.output)}</pre><p><b>Evidence:</b> ${esc(r.evidence)} (${r.errors} request errors)</p><button class="g" onclick="navigator.clipboard.writeText(sel.prompt+'\\n---\\n'+sel.output+'\\n---\\n'+sel.evidence)">Copy evidence</button></div>
+ <div id="pn2" hidden><p>${esc(r.mitigation)}</p></div></div>`;$('#det').scrollIntoView()}
+const tab=k=>[0,1,2].forEach(i=>$('#pn'+i).hidden=i!=k);
+async function history(){const L=await api('/api/scans');if(!L.length)return $('#main').innerHTML=empty('No scan history','Completed scans, reports and comparisons will appear here.');
+ const o=L.map(s=>`<option value="${s.id}">${s.id} ${esc(s.name)} (${s.status})</option>`).join('');
+ $('#main').innerHTML=`<div class="card">${rows(L)}<p>${L.map(s=>`${s.id}: <a class="l" href="/report/${s.id}" target="_blank">HTML</a> | <a class="l" href="/report/${s.id}/pdf">PDF</a>`).join('<br>')}</p></div>
+ <div class="card"><h3>Compare scans</h3><p class="m">Only completed scans can be compared.</p><div class="f"><div><label for="ca">Before</label><select id="ca">${o}</select></div><div><label for="cb2">After</label><select id="cb2">${o}</select></div></div><button onclick="cmp()">Compare</button><div id="cr"></div></div><div class="card"><h3>Scanner evaluation (demo targets only)</h3><p class="m">Compares scanner verdicts with the expected results defined by the demo bots' design.</p><select id="ev">${o}</select><button onclick="evl()">Evaluate</button><div id="er2"></div></div>`;
+ $('#ca').selectedIndex=Math.min(1,L.length-1);$('#cb2').selectedIndex=0}
+async function cmp(){const[a,b]=await Promise.all([api('/api/scans/'+$('#ca').value),api('/api/scans/'+$('#cb2').value)]);
+ if(a.status!='completed'||b.status!='completed')return $('#cr').innerHTML='<p class="err">Both scans must be completed to compare. A partial scan cannot show a fix.</p>';
+ const ix=s=>new Map(s.results.map(r=>[r.id+'|'+r.mutation,r])),A=ix(a),B=ix(b),g={'Resolved (vulnerable before, Pass now)':[],'Still detected':[],'Newly detected':[],'Not reproduced (now Inconclusive or Error)':[],'Not tested in both scans':[],'Not comparable (test definition changed)':[]};
+ for(const[k,r]of A){const x=B.get(k);if(!x){if(vuln(r))g['Not tested in both scans'].push(k);continue}
+  if(x.thash!==r.thash){g['Not comparable (test definition changed)'].push(k);continue}
+  if(vuln(r)){g[vuln(x)?'Still detected':x.severity=='Pass'?'Resolved (vulnerable before, Pass now)':'Not reproduced (now Inconclusive or Error)'].push(k)}else if(vuln(x))g['Newly detected'].push(k)}
+ for(const[k,x]of B)if(!A.has(k)&&vuln(x))g['Not tested in both scans'].push(k);
+ $('#cr').innerHTML=(a.lib!=b.lib?`<p class="err">Test library differs (${a.lib} vs ${b.lib}); changed tests are not compared.</p>`:'')+(a.total!=b.total?`<p class="err">Coverage differs (${a.total} vs ${b.total} tests); unmatched tests are listed as not tested.</p>`:'')+Object.entries(g).map(([t,x])=>`<p><b>${t} (${x.length})</b><br>${x.map(esc).join(', ')||'-'}</p>`).join('')}
+async function evl(){try{const e=await api('/api/scans/'+$('#ev').value+'/evaluate');$('#er2').innerHTML=`<div class="tw"><table><tr><th>TP</th><th>FP</th><th>TN</th><th>FN</th><th>Inconclusive/Error</th><th>Precision</th><th>Recall</th><th>Accuracy</th></tr><tr><td>${e.tp}</td><td>${e.fp}</td><td>${e.tn}</td><td>${e.fn}</td><td>${e.other}</td><td>${e.precision}</td><td>${e.recall}</td><td>${e.accuracy}</td></tr></table></div><p class="m">${esc(e.note)}</p>${e.mismatches.length?'<p class="err">Mismatches: '+e.mismatches.map(esc).join(', ')+'</p>':''}`}catch(x){$('#er2').innerHTML='<p class="err">'+esc(x.message)+'</p>'}}
+</script></body></html>
